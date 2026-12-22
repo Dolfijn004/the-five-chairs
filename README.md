@@ -87,7 +87,7 @@ Needs Node 22.12 or newer (Vite 8 and Vitest 5 require it; tested on Node 24). N
 ```bash
 npm install          # install the dev dependencies
 npm run dev          # local dev server on http://localhost:3000
-npm test             # 72 unit tests (Vitest)
+npm test             # 73 unit tests (Vitest)
 npm run typecheck    # tsc --noEmit, strict
 npm run build        # typecheck + production build into dist/
 npm run preview      # serve dist/ on http://localhost:3000
@@ -119,7 +119,7 @@ src/markdown.ts         safe Markdown-lite renderer and ruling splitter
 src/styles.css          the visual system (warm paper, ink, candlelight gold)
 src/hold.css            "ruling on hold" panel shown when the table is incomplete
 scripts/check-models.mjs live model/price/quest-credit check
-tests/                  72 Vitest tests for the modules above
+tests/                  73 Vitest tests for the modules above
 docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 .github/workflows/      deploy.yml: typecheck, test, build, publish dist/ to Pages
 ```
