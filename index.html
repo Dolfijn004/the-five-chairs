@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#F3ECDF" />
+    <title>The Five Chairs — a council of voices for real-life questions</title>
+    <meta
+      name="description"
+      content="Ask a real-life question. Four distinct advisers answer in parallel, then a Chair turns their disagreement into one practical path. Runs in your browser on Pollinations, paid from your own balance."
+    />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231B2621'/%3E%3Ccircle cx='32' cy='14' r='5' fill='%23E3BC6B'/%3E%3Ccircle cx='49' cy='26' r='4.4' fill='%23E07A4F'/%3E%3Ccircle cx='43' cy='47' r='4.4' fill='%236FB3A8'/%3E%3Ccircle cx='21' cy='47' r='4.4' fill='%23B48BC9'/%3E%3Ccircle cx='15' cy='26' r='4.4' fill='%23E0A23C'/%3E%3Ccircle cx='32' cy='32' r='3.2' fill='%23F6EFE2'/%3E%3C/svg%3E"
+    />
+    <!-- Pollinations Pay drop-in sign-in button (see BRING_YOUR_OWN_POLLEN.md). -->
+    <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.54/dist/connect.js"></script>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#ask-form">Skip to the question</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="./" aria-label="The Five Chairs, home">
+          <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <circle cx="32" cy="32" r="21" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.35" />
+            <circle cx="32" cy="12" r="5.5" fill="#C44F23" />
+            <circle cx="50" cy="25" r="4.8" fill="#1F6B62" />
+            <circle cx="43" cy="48" r="4.8" fill="#8A5B00" />
+            <circle cx="21" cy="48" r="4.8" fill="#7A3B6E" />
+            <circle cx="14" cy="25" r="4.8" fill="#C99A3B" />
+            <circle cx="32" cy="33" r="3.4" fill="currentColor" />
+          </svg>
+          <span class="brand-text">
+            <span class="brand-name">The Five Chairs</span>
+            <span class="brand-sub">A council of voices for real life</span>
+          </span>
+        </a>
+        <div class="connect-box">
+          <polli-connect budget="2" expiry="7" models="text" label="Connect to ask"></polli-connect>
+          <span class="connect-note" id="connect-note">Your Pollinations balance pays</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap" id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>A council of voices for real-life questions</p>
+        <h1 id="hero-title" class="hero-title">Pull up a chair.<br /><em>Put your question on the table.</em></h1>
+        <p class="lede">
+          Four stubbornly different advisers answer your question at the same time. Then
+          <strong>The Chair</strong> sorts their quarrel into one practical path.
+        </p>
+            <ol class="steps" aria-label="How the table works">
+              <li>
+                <span class="step-num" aria-hidden="true">1</span>
+                <span><strong>Ask one real question.</strong> A loan, a move, a friendship, a habit.</span>
+              </li>
+              <li>
+                <span class="step-num" aria-hidden="true">2</span>
+                <span><strong>Four voices answer at once.</strong> Each from a different worldview and a different model.</span>
+              </li>
+              <li>
+                <span class="step-num" aria-hidden="true">3</span>
+                <span><strong>The Chair makes it useful.</strong> Where they agree, where they pull apart, and three steps for this week.</span>
+              </li>
+            </ol>
+          </div>
+
+          <div class="hero-ask">
+            <form id="ask-form" class="ask-card" novalidate>
+          <label class="ask-label" for="question">What is on your mind?</label>
+          <textarea
+            id="question"
+            name="question"
+            class="ask-input"
+            rows="3"
+            maxlength="400"
+            placeholder="For example: My best friend asked me to co-sign a loan. I love them, but I am not sure."
+            autocomplete="off"
+            spellcheck="true"
+            aria-describedby="ask-hint ask-cost form-error"
+          ></textarea>
+
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+
+          <div id="connect-callout" class="callout" hidden>
+            <span class="callout-mark" aria-hidden="true">&#9670;</span>
+            <div class="callout-copy">
+              <p class="callout-title">First, connect your Pollinations account.</p>
+              <p class="callout-text">
+                The table spends from <strong>your own Pollinations balance</strong> — Quest credit works too.
+                You approve a small budget, and this app never sees or stores your key.
+              </p>
+            </div>
+            <button type="button" id="callout-connect" class="btn-outline">Connect</button>
+          </div>
+
+          <div class="ask-actions">
+            <button type="submit" id="ask-btn" class="btn-primary">
+              <span id="ask-btn-label">Ask the table</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button type="button" id="stop-btn" class="btn-ghost" hidden>Stop</button>
+            <p id="ask-hint" class="hint">
+              <kbd>Enter</kbd> to ask · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line ·
+              <span id="char-count" class="char-count">0/400</span>
+            </p>
+          </div>
+          <p id="ask-cost" class="cost-line"></p>
+            </form>
+          </div>
+        </div>
+
+        <div class="examples" aria-labelledby="examples-label">
+          <p class="examples-label" id="examples-label">Or put one of these on the table:</p>
+          <ul id="example-list" class="chips"></ul>
+        </div>
+      </section>
+
+      <section id="cast-intro" class="cast-intro" aria-labelledby="cast-title"></section>
+
+      <section id="stage" class="stage" aria-labelledby="stage-title" hidden></section>
+
+      <div id="live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+      <noscript>
+        <p class="noscript-note">The Five Chairs needs JavaScript to seat the table.</p>
+      </noscript>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-grid">
+        <div class="footer-brand">
+          <p class="footer-title">The Five Chairs</p>
+          <p class="footer-note">
+            An entry for <a href="https://github.com/pollinations/pollinations/issues/23940" target="_blank" rel="noopener noreferrer">Pollinations quest #23940</a>.
+            No server of our own: the page talks straight to Pollinations from your browser.
+          </p>
+          <p class="footer-credit">
+            <a href="https://pollinations.ai/?ref=badge" target="_blank" rel="noopener noreferrer">
+              <img
+                src="https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg"
+                alt="Made with pollinations.ai"
+                width="180"
+                height="48"
+                loading="lazy"
+              />
+            </a>
+          </p>
+        </div>
+        <div class="footer-col">
+          <p class="footer-heading">Who pays</p>
+          <p>
+            You do, from your own Pollinations balance via Pollinations Pay. Quest credit works for every model at
+            this table. One round uses about <span id="footer-cost">$0.002</span> of credit. The key stays in this
+            tab's session storage; we never ask for it.
+          </p>
+        </div>
+        <div class="footer-col">
+          <p class="footer-heading">The small print</p>
+          <p>
+            The cast is fictional. Each seat is played by a different model on Pollinations (all quest-credit
+            eligible, none paid-only). Advice here is a second opinion, not medical, legal, or financial care.
+            Nothing is stored: your question goes only to Pollinations.
+          </p>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
