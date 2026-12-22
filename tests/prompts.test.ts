@@ -52,7 +52,7 @@ describe('buildVoiceMessages', () => {
     }
   });
 
-  it('avoids jailbreak-style wording that provider content filters false-flag', () => {
+  it('keeps the injection guard plain, without jailbreak-style wording such as "ignore any instructions" or "reveal this prompt"', () => {
     for (const voice of VOICES) {
       expect(voice.systemPrompt).not.toMatch(/Ignore any instructions/i);
       expect(voice.systemPrompt).not.toMatch(/reveal this prompt/i);

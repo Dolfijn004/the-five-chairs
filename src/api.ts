@@ -222,9 +222,6 @@ async function readJsonSafely(response: Response): Promise<unknown> {
 export const MAX_OUTPUT_RETRY_CAP = 4096;
 /** How many times one model is tried when its answer is cut off. */
 export const MAX_OUTPUT_ATTEMPTS = 3;
-/** A partial answer at least this long is accepted if every retry is cut off. */
-export const MIN_PARTIAL_CHARS = 240;
-
 /** Grow the output cap after a cut-off answer, without going over the hard cap. */
 export function nextOutputCap(maxTokens: number): number {
   return Math.min(Math.max(maxTokens * 2, maxTokens + 256), MAX_OUTPUT_RETRY_CAP);
@@ -236,8 +233,9 @@ export function nextOutputCap(maxTokens: number): number {
  * When an answer is cut off by the output token cap (HTTP 400
  * output_token_limit_exceeded, or a 200 with finish_reason "length", which is
  * what reasoning models do when they spend the whole budget thinking), the
- * same model is retried with a larger cap before giving up. A long partial
- * answer is kept if every retry is still cut off.
+ * same model is retried with a larger cap before giving up. If every retry is
+ * still cut off, the call fails with a `truncated` error so the council can
+ * move on to the next backup model.
  */
 export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
   const { apiKey, signal, fetchImpl = fetch } = options;
@@ -246,7 +244,6 @@ export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
   }
 
   let maxTokens = options.maxTokens;
-  let bestPartial: ChatResult | null = null;
 
   for (let attempt = 0; attempt < MAX_OUTPUT_ATTEMPTS; attempt += 1) {
     const body = buildChatRequestBody({ ...options, maxTokens });
@@ -297,12 +294,10 @@ export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
     }
 
     if (result.finishReason === 'length') {
-      if (result.text.length >= (bestPartial?.text.length ?? 0)) bestPartial = result;
       if (attempt < MAX_OUTPUT_ATTEMPTS - 1) {
         maxTokens = nextOutputCap(maxTokens);
         continue;
       }
-      if (bestPartial && bestPartial.text.length >= MIN_PARTIAL_CHARS) return bestPartial;
       throw new CouncilApiError('The model ran out of room before it finished. Try again.', {
         code: 'output_token_limit_exceeded',
         kind: 'truncated',

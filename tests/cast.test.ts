@@ -96,8 +96,10 @@ describe('cast and models', () => {
     for (const voice of VOICES) {
       expect(typeof voice.maxTokens).toBe('number');
       expect(voice.maxTokens).toBeGreaterThanOrEqual(400);
-      expect(voice.maxTokens).toBeLessThanOrEqual(1000);
+      expect(voice.maxTokens).toBeLessThanOrEqual(1400);
     }
+    // minimax-m3 spent 700 tokens on reasoning in a live round with no text, so Odetta starts at 1400.
+    expect(VOICES.find((voice) => voice.id === 'odetta')?.maxTokens).toBe(1400);
     expect(CHAIR.maxTokens).toBeGreaterThanOrEqual(800);
   });
 });

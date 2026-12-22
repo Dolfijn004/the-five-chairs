@@ -252,15 +252,17 @@ describe('chat', () => {
     expect(calls.map((call) => call.body.max_tokens)).toEqual([700, 1400, 2800]);
   });
 
-  it('keeps a long partial answer when every retry is still cut off', async () => {
-    const partial = 'This is a substantial partial answer that already says most of what the person needs to hear. '.repeat(4);
+  it('never returns a cut-off answer as final: after three cut-off attempts it fails with a truncation error', async () => {
+    const partial = 'This answer is cut off in the middle of a sentence and must not be shown as complete.';
     const { fetchImpl, calls } = mockFetch(() =>
       jsonResponse({ choices: [{ message: { content: partial }, finish_reason: 'length' }], usage: { prompt_tokens: 300, completion_tokens: 700 } }),
     );
-    const result = await chat({ apiKey: 'k', model: 'm', messages: MESSAGES, maxTokens: 700, fetchImpl });
-    expect(result.text).toBe(partial.trim());
-    expect(result.finishReason).toBe('length');
-    expect(calls).toHaveLength(3);
+    const error = await chat({ apiKey: 'k', model: 'minimax/minimax-m3', messages: MESSAGES, maxTokens: 1400, fetchImpl }).catch((e) => e);
+    expect(error).toBeInstanceOf(CouncilApiError);
+    expect(error.kind).toBe('truncated');
+    expect(error.code).toBe('output_token_limit_exceeded');
+    // 1400 -> 2800 -> 4096 (hard cap), then give up.
+    expect(calls.map((call) => call.body.max_tokens)).toEqual([1400, 2800, 4096]);
   });
 
   it('retries HTTP 400 output_token_limit_exceeded up to three times with growing caps', async () => {

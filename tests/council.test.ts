@@ -168,7 +168,7 @@ describe('runCouncil', () => {
       if (body.model === 'mistralai/mistral-large-3' || body.model === 'x-ai/grok-4.3') {
         return jsonResponse({ success: false, status: 422, error: { code: 'content_policy_violation', message: 'Content policy violation' } }, 422);
       }
-      if (body.model === 'minimax/minimax-m3' && body.max_tokens < 1400) {
+      if (body.model === 'minimax/minimax-m3' && body.max_tokens < 2800) {
         return jsonResponse({ choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 300, completion_tokens: 700 } });
       }
       const text = isChair
@@ -197,9 +197,9 @@ describe('runCouncil', () => {
     expect(recorded.events).not.toContain('voice-error:odetta');
     expect(recorded.events.some((event) => event.startsWith('round-incomplete'))).toBe(false);
 
-    // The token-cap retry doubled minimax's cap instead of failing.
+    // The token-cap retry raised minimax's cap instead of failing (Odetta starts at 1400).
     const odettaCalls = recorded.requests.filter((request) => request.model === 'minimax/minimax-m3');
-    expect(odettaCalls.map((request) => request.maxTokens)).toEqual([700, 1400]);
+    expect(odettaCalls.map((request) => request.maxTokens)).toEqual([1400, 2800]);
 
     // The question reached every voice request unchanged.
     const voiceRequests = recorded.requests.filter((request) => request.messages[0]?.content !== CHAIR.systemPrompt);
@@ -257,6 +257,18 @@ describe('runCouncil', () => {
     expect(recorded.events).toContain('round-incomplete:yusuf');
     expect(recorded.events).not.toContain('chair-start');
     expect(recorded.events).not.toContain('chair-done');
+  });
+
+  it('moves a cut-off voice to its backup model when every token-cap retry is still cut off', async () => {
+    const recorded: Recorded = { events: [], requests: [] };
+    const chatFn = makeChat(recorded, { [ODETTA_MODELS[0]!]: truncated });
+
+    const summary = await runCouncil(COSIGN_QUESTION, 'sk_test', makeHandlers(recorded), new AbortController().signal, chatFn);
+
+    expect(summary).toEqual({ answered: 4, failed: 0, chairDone: true, incomplete: false, aborted: false });
+    expect(recorded.events).toContain(`voice-done:odetta:${ODETTA_MODELS[1]}`);
+    expect(recorded.requests.filter((request) => request.model === ODETTA_MODELS[0])).toHaveLength(1);
+    expect(recorded.requests.filter((request) => request.model === ODETTA_MODELS[1])).toHaveLength(1);
   });
 
   it('treats content policy and token cutoff as per-seat failures after every backup is exhausted', async () => {

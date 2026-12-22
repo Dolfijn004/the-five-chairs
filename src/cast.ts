@@ -244,7 +244,8 @@ const VOICE_SEEDS: VoiceSeed[] = [
     color: '#7A3B6E',
     initial: 'O',
     model: 'minimax/minimax-m3',
-    maxTokens: 700,
+    // A live round spent 700 tokens on reasoning and returned no text, so this seat starts higher.
+    maxTokens: 1400,
     requestExtra: { reasoning_effort: 'low', temperature: 0.85 },
     fallbacks: [
       { model: 'openai/gpt-6-luna', maxTokens: 700, requestExtra: { reasoning_effort: 'low' } },
