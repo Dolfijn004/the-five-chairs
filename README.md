@@ -67,7 +67,7 @@ One round is five calls. The app shows an estimate of about **$0.0021** (0.21 US
 
 ## Run it locally
 
-Needs Node 20 or newer (tested on Node 24). No runtime dependencies; Vite, TypeScript and Vitest are dev dependencies.
+Needs Node 22.12 or newer (Vite 8 and Vitest 5 require it; tested on Node 24). No runtime dependencies; Vite, TypeScript and Vitest are dev dependencies. The repo has no lockfile, so `npm install` resolves them from `package.json`.
 
 ```bash
 npm install          # install the dev dependencies
