@@ -31,7 +31,7 @@ Each voice gets its own system prompt (worldview, signature move, length). The f
 - Sign-in is the drop-in Pollinations Pay element from [`BRING_YOUR_OWN_POLLEN.md`](https://github.com/pollinations/pollinations/blob/main/BRING_YOUR_OWN_POLLEN.md):
 
   ```html
-  <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.58/dist/connect.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.54/dist/connect.js"></script>
   <polli-connect budget="2" expiry="7" models="text" label="Connect to ask"></polli-connect>
   ```
 
