@@ -47,9 +47,11 @@ export function renderMarkdownLite(source: string): string {
   for (const rawLine of lines) {
     const line = rawLine.trimEnd();
 
+    // A blank line does NOT close a list on its own. If the next line is
+    // another item of the same kind, the list continues and the browser keeps
+    // numbering 1, 2, 3 even when the model put blank lines between steps.
     if (line.trim() === '') {
       flushParagraph();
-      closeList();
       continue;
     }
 
@@ -134,18 +136,28 @@ export function splitRuling(source: string): ParsedRuling {
 
 /** Plain-text version for the copy button (drops Markdown markers). */
 export function markdownToPlain(source: string): string {
+  let orderedCount = 0;
   return source
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) =>
-      line
+    .map((line) => {
+      const ordered = ORDERED_RE.exec(line);
+      if (ordered) {
+        orderedCount += 1;
+        const text = (ordered[2] ?? '')
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1$2')
+          .replace(/`([^`]+)`/g, '$1');
+        return `${orderedCount}. ${text}`;
+      }
+      if (line.trim() !== '') orderedCount = 0;
+      return line
         .replace(HEADING_RE, '$2')
         .replace(BULLET_RE, '• $1')
-        .replace(ORDERED_RE, '$1. $2')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
         .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1$2')
-        .replace(/`([^`]+)`/g, '$1'),
-    )
+        .replace(/`([^`]+)`/g, '$1');
+    })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

@@ -63,7 +63,22 @@ All five models are **quest-credit eligible**: on 2026-12-22 every one was liste
 | `minimax/minimax-m3` | 0.30 | 1.20 | Odetta |
 | `openai/gpt-5.6-luna` | 0.15 | 0.90 | The Chair |
 
-One round is five calls. The app shows an estimate of about **$0.0021** (0.21 US cents) per round before you ask, and after a round it shows the real cost from the returned token usage. A round with typical 110–150 word answers costs roughly $0.002. The app also retries once with a doubled token cap if a reasoning model returns `400 output_token_limit_exceeded`, and it lets you stop a round at any time.
+One round is five calls on the primary models. The app shows an estimate of about **$0.0021** (0.21 US cents) per round before you ask, and after a round it shows the real cost from the returned token usage. A round with typical 110–150 word answers costs roughly $0.002. The app lets you stop a round at any time.
+
+## Reliability and fallbacks
+
+A live round on an ordinary question (the co-sign example) showed two provider-side failure modes: Mistral and xAI can refuse a prompt with HTTP `422 content_policy_violation` (a filter at the provider, not a Pollinations input check — none of these models has `required_safety`), and reasoning models can spend the whole output cap on reasoning tokens and return `finish_reason: "length"` with no text.
+
+- **Fallback chain per seat.** Every seat has two backup models, all quest-credit eligible (official models, `paid_only: false`, `required_safety: []`). The primary is tried first; a blocked, cut-off, empty, rate-limited or failing model moves on to the next backup. Auth and balance errors stop at once, because a backup model cannot fix them. The model chip on each card shows the model that really answered.
+- **Token-cap retry.** An answer cut off by the output cap (HTTP `400 output_token_limit_exceeded`, or `200` with `finish_reason: "length"`) is retried on the same model with a larger cap: 700 → 1400 → 2800 tokens, up to three attempts. A long partial answer is kept if every retry is still cut off.
+- **The Chair never rules on a partial table.** The Chair runs only when all four voices have answered. If a seat is still missing after its backups, the round is marked incomplete: the page shows "No ruling yet: the table is incomplete", names the missing seats, and offers **Try the missing seats again**, which retries only those seats and keeps the answers already on the table. The Chair prompt also lists, in words, which advisers answered and which did not.
+
+| Backup model | Prompt $/1M | Completion $/1M | Backs up |
+| --- | ---: | ---: | --- |
+| `openai/gpt-6-luna` | 0.075 | 0.375 | Nadia, Yusuf, Odetta, The Chair |
+| `z-ai/glm-5.3-flash` | 0.1125 | 0.375 | Yusuf, Wren, The Chair |
+| `deepseek/deepseek-v4.1-flash-1017` | 0.15 | 0.60 | Wren |
+| `meta/llama-3.3-70b-instruct` | 0.5325 | 0.5325 | Nadia, Odetta |
 
 ## Run it locally
 
@@ -72,7 +87,7 @@ Needs Node 22.12 or newer (Vite 8 and Vitest 5 require it; tested on Node 24). N
 ```bash
 npm install          # install the dev dependencies
 npm run dev          # local dev server on http://localhost:3000
-npm test             # 51 unit tests (Vitest)
+npm test             # 72 unit tests (Vitest)
 npm run typecheck    # tsc --noEmit, strict
 npm run build        # typecheck + production build into dist/
 npm run preview      # serve dist/ on http://localhost:3000
@@ -102,8 +117,9 @@ src/api.ts              Pollinations chat client, request shape, error mapping, 
 src/council.ts          parallel round orchestration, then the Chair
 src/markdown.ts         safe Markdown-lite renderer and ruling splitter
 src/styles.css          the visual system (warm paper, ink, candlelight gold)
+src/hold.css            "ruling on hold" panel shown when the table is incomplete
 scripts/check-models.mjs live model/price/quest-credit check
-tests/                  51 Vitest tests for the modules above
+tests/                  72 Vitest tests for the modules above
 docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 .github/workflows/      deploy.yml: typecheck, test, build, publish dist/ to Pages
 ```
@@ -119,8 +135,9 @@ docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 
 ## Testing notes
 
-- `npm test` covers the cast and quest-credit price table, prompts and injection guard, request shape and error mapping, the one-time token-cap retry, parallel orchestration with the Chair ordering, safe Markdown rendering (including XSS payloads), and ruling splitting.
-- `npm run check:models` verified all five models live: listed, healthy, `paid_only: false`, prices unchanged.
+- `npm test` covers the cast and quest-credit price table (primary and backup models), prompts and injection guard, request shape and error mapping, the token-cap retry (700 → 1400 → 2800, partial answers, truncation error), parallel orchestration with the Chair ordering, fallback chains per seat, the Chair gate (no ruling over a missing seat), retrying only missing seats, the explicit answered / did-not-answer roster in the Chair prompt, safe Markdown rendering (including XSS payloads), loose numbered lists that must render as one `<ol>` (1, 2, 3), and ruling splitting.
+- Regression tests replay the exact question from the live failure ("My best friend asked me to co-sign a loan. I love them, but I am not sure.") with mocked API answers: Mistral and xAI `422 content_policy_violation`, minimax `finish_reason: "length"` with no text, and the three-step ruling written with blank lines between steps and `1.` on every line.
+- `npm run check:models` verified all nine models live (five primaries, four backups): listed, healthy, `paid_only: false`, `required_safety: []`, prices unchanged.
 - The main flow was checked in a real browser (Playwright, Chromium) against the running app with the Pollinations endpoint mocked: typing a question and pressing Enter sends four parallel `POST /v1/chat/completions` requests with `Authorization: Bearer <key from polli-connect>` and the expected models and parameters, renders each answer as it arrives, then sends the Chair request containing all four answers and renders the ruling. Signed-out submit, empty submit, stop/abort, copy, error states and the 390 px layout were checked too.
 - **Not checked with a real funded Pollinations key.** The live endpoint was checked unauthenticated (it returns the documented `401 UNAUTHORIZED` error shape), and the docs, request shape and model list were verified against `gen.pollinations.ai`. The screenshot shows the real app with a real connect element, using a mocked Pollinations response for the sample answers.
 

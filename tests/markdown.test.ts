@@ -37,6 +37,34 @@ describe('renderMarkdownLite', () => {
     expect(html).toContain('</ul>');
   });
 
+  it('keeps one ordered list when the model puts blank lines between numbered steps', () => {
+    // The live ruling came back as "1. …\n\n1. …\n\n1. …"; each blank line used to start a new <ol>, so every step showed "1.".
+    const html = renderMarkdownLite('1. First step.\n\n2. Second step.\n\n3. Third step.');
+    expect(html).toBe('<ol>\n<li>First step.</li>\n<li>Second step.</li>\n<li>Third step.</li>\n</ol>');
+    expect((html.match(/<ol>/g) ?? []).length).toBe(1);
+    expect((html.match(/<li>/g) ?? []).length).toBe(3);
+  });
+
+  it('numbers steps 1, 2, 3 even when the model writes "1." for every step', () => {
+    const html = renderMarkdownLite('1. First.\n\n1. Second.\n\n1. Third.');
+    expect(html).toBe('<ol>\n<li>First.</li>\n<li>Second.</li>\n<li>Third.</li>\n</ol>');
+  });
+
+  it('keeps one bullet list across blank lines, and closes a list before a paragraph', () => {
+    const loose = renderMarkdownLite('- One\n\n- Two');
+    expect(loose).toBe('<ul>\n<li>One</li>\n<li>Two</li>\n</ul>');
+    const mixed = renderMarkdownLite('1. One\n\n2. Two\n\nA closing paragraph.');
+    expect(mixed).toBe('<ol>\n<li>One</li>\n<li>Two</li>\n</ol>\n<p>A closing paragraph.</p>');
+  });
+
+  it('renders the full ruling shape with loose numbered steps as one list', () => {
+    const html = renderMarkdownLite('## What to do next\n1. First step.\n\n2. Second step.\n\n3. Third step.\n\n## One question to carry\nWhat now?');
+    expect((html.match(/<ol>/g) ?? []).length).toBe(1);
+    expect(html).toContain('<h3>What to do next</h3>');
+    expect(html).toContain('<li>First step.</li>\n<li>Second step.</li>\n<li>Third step.</li>');
+    expect(html).toContain('<h3>One question to carry</h3>');
+  });
+
   it('maps deeper headings to h4', () => {
     expect(renderMarkdownLite('### A small heading')).toBe('<h4>A small heading</h4>');
   });
@@ -109,5 +137,10 @@ describe('markdownToPlain', () => {
   it('strips Markdown markers for clipboard text', () => {
     const plain = markdownToPlain('The short answer: **go**.\n\n## Steps\n1. First *thing*\n- Second `thing`');
     expect(plain).toBe('The short answer: go.\n\nSteps\n1. First thing\n• Second thing');
+  });
+
+  it('renumbers loose and repeated numbered steps as 1, 2, 3', () => {
+    expect(markdownToPlain('1. First.\n\n1. Second.\n\n1. Third.')).toBe('1. First.\n\n2. Second.\n\n3. Third.');
+    expect(markdownToPlain('Intro.\n\n1. One\n\n2. Two\n\nOutro.\n\n1. Again')).toBe('Intro.\n\n1. One\n\n2. Two\n\nOutro.\n\n1. Again');
   });
 });

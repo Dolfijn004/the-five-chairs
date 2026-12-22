@@ -1,4 +1,5 @@
 import './styles.css';
+import './hold.css';
 import {
   CAST,
   MODEL_PRICES,
@@ -9,7 +10,7 @@ import {
   type Voice,
   type VoiceId,
 } from './cast';
-import { EXAMPLE_QUESTIONS, MAX_QUESTION_LENGTH, cleanQuestion } from './prompts';
+import { EXAMPLE_QUESTIONS, MAX_QUESTION_LENGTH, cleanQuestion, type VoiceAnswer } from './prompts';
 import { runCouncil } from './council';
 import { escapeHtml, markdownToPlain, renderMarkdownLite, splitRuling } from './markdown';
 
@@ -60,12 +61,14 @@ function announce(message: string): void {
 let apiKey: string | null = null;
 
 type VoiceStatus = 'pending' | 'done' | 'error';
-type ChairStatus = 'waiting' | 'pending' | 'done' | 'error';
+type ChairStatus = 'waiting' | 'pending' | 'done' | 'error' | 'incomplete';
 
 interface VoiceUiState {
   status: VoiceStatus;
   text: string;
   error: string;
+  /** Model that actually answered (the primary or a backup). */
+  model: string;
 }
 
 interface ChairUiState {
@@ -77,6 +80,10 @@ interface ChairUiState {
 interface RoundState {
   question: string;
   voices: Record<VoiceId, VoiceUiState>;
+  /** Answers that are on the table, kept for retrying only the missing seats. */
+  answers: Partial<Record<VoiceId, VoiceAnswer>>;
+  /** Seats that failed in the last attempt. */
+  missing: VoiceId[];
   chair: ChairUiState;
   running: boolean;
   failed: number;
@@ -93,6 +100,7 @@ interface StageRefs {
   retryBtn: HTMLButtonElement | null;
   grid: HTMLElement;
   chairEl: HTMLElement;
+  chairKicker: HTMLElement;
   chairBody: HTMLElement;
   chairCopy: HTMLButtonElement | null;
   chairCost: HTMLElement;
@@ -109,7 +117,7 @@ function voiceById(id: VoiceId): Voice {
 function initialVoices(): Record<VoiceId, VoiceUiState> {
   const states = {} as Record<VoiceId, VoiceUiState>;
   for (const voice of CAST.voices) {
-    states[voice.id] = { status: 'pending', text: '', error: '' };
+    states[voice.id] = { status: 'pending', text: '', error: '', model: '' };
   }
   return states;
 }
@@ -262,7 +270,7 @@ function voiceCardShell(voice: Voice): string {
       <p class="voice-motto">“${escapeHtml(voice.motto)}”</p>
       <div class="voice-body" data-role="body"></div>
       <footer class="voice-foot">
-        <span class="model-chip" title="Model on Pollinations: ${escapeHtml(voice.model)}">${escapeHtml(shortModelName(voice.model))}</span>
+        <span class="model-chip" data-role="model-chip" title="Model on Pollinations: ${escapeHtml(voice.model)}">${escapeHtml(shortModelName(voice.model))}</span>
       </footer>
     </article>`;
 }
@@ -287,7 +295,7 @@ function renderStage(state: RoundState): void {
       <header class="chair-head">
         <span class="seal seal-chair" aria-hidden="true">${escapeHtml(CAST.chair.initial)}</span>
         <div class="chair-id">
-          <p class="chair-kicker">The ruling</p>
+          <p class="chair-kicker" data-role="chair-kicker">The ruling</p>
           <h3 class="chair-title" id="chair-title">${escapeHtml(CAST.chair.name)}, ${escapeHtml(CAST.chair.role)}</h3>
         </div>
         <span class="model-chip model-chip-dark" title="Model on Pollinations: ${escapeHtml(CAST.chair.model)}">${escapeHtml(shortModelName(CAST.chair.model))}</span>
@@ -305,6 +313,7 @@ function renderStage(state: RoundState): void {
     retryBtn: stage.querySelector<HTMLButtonElement>('[data-action="retry"]'),
     grid: must<HTMLElement>('#voice-grid'),
     chairEl: must<HTMLElement>('#chair'),
+    chairKicker: stage.querySelector<HTMLElement>('[data-role="chair-kicker"]') ?? must<HTMLElement>('#chair'),
     chairBody: stage.querySelector<HTMLElement>('[data-role="chair-body"]') ?? must<HTMLElement>('#chair'),
     chairCopy: stage.querySelector<HTMLButtonElement>('[data-action="copy"]'),
     chairCost: stage.querySelector<HTMLElement>('[data-role="chair-cost"]') ?? must<HTMLElement>('#chair'),
@@ -348,11 +357,32 @@ function updateVoiceCard(id: VoiceId): void {
     status.textContent = 'No answer';
   }
 
+  // The model chip shows which model really answered (the primary or a backup).
+  const chip = card.querySelector<HTMLElement>('[data-role="model-chip"]');
+  if (chip) {
+    const used = state.status === 'done' && state.model ? state.model : voice.model;
+    chip.textContent = shortModelName(used);
+    chip.title = state.status === 'done' && state.model && state.model !== voice.model
+      ? `Answered by backup model ${used} on Pollinations (primary: ${voice.model})`
+      : `Model on Pollinations: ${voice.model}`;
+  }
+
   if (state.status === 'done') {
-    card.setAttribute('aria-label', `${voice.name}, ${voice.role}: answered`);
+    card.setAttribute('aria-label', `${voice.name}, ${voice.role}: answered${state.model && state.model !== voice.model ? ' by a backup model' : ''}`);
   } else {
     card.removeAttribute('aria-label');
   }
+}
+
+function renderHold(missing: VoiceId[]): string {
+  const names = missing.map((id) => voiceById(id).name);
+  const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? 'One voice');
+  const seats = names.length === 1 ? 'seat' : 'seats';
+  return `<div class="ruling-hold" role="status">
+      <p class="ruling-hold-title">No ruling yet: the table is incomplete.</p>
+      <p class="ruling-hold-text">${escapeHtml(listed)} did not answer, so ${escapeHtml(CAST.chair.name)} will not write a ruling. A ruling needs all four voices; anything less would put words or agreement in a missing voice's mouth. Your other answers stay on the table.</p>
+      <button type="button" class="btn-light" data-action="retry-missing">Try the missing ${seats} again</button>
+    </div>`;
 }
 
 function updateChair(): void {
@@ -363,6 +393,8 @@ function updateChair(): void {
   stageRefs.chairEl.classList.toggle('is-done', chair.status === 'done');
   stageRefs.chairEl.classList.toggle('is-pending', chair.status === 'pending' || chair.status === 'waiting');
   stageRefs.chairEl.classList.toggle('is-error', chair.status === 'error');
+  stageRefs.chairEl.classList.toggle('is-incomplete', chair.status === 'incomplete');
+  stageRefs.chairKicker.textContent = chair.status === 'incomplete' ? 'Ruling on hold' : 'The ruling';
 
   const copyButton = stageRefs.chairCopy;
   if (copyButton) copyButton.hidden = chair.status !== 'done';
@@ -374,6 +406,8 @@ function updateChair(): void {
     stageRefs.chairBody.innerHTML = thinkingMarkup(label, true);
   } else if (chair.status === 'done') {
     stageRefs.chairBody.innerHTML = renderRuling(chair.text);
+  } else if (chair.status === 'incomplete') {
+    stageRefs.chairBody.innerHTML = renderHold(round.missing);
   } else {
     stageRefs.chairBody.innerHTML = `<p class="voice-error voice-error-dark">${escapeHtml(chair.error)}</p>`;
   }
@@ -422,14 +456,16 @@ function updateMeta(state: RoundState): void {
     }
   } else {
     parts.push(doneCount === CAST.voices.length ? 'Four voices' : `${doneCount} of 4 voices`);
-    parts.push('one Chair');
+    parts.push(state.chair.status === 'incomplete' ? 'ruling on hold' : 'one Chair');
     if (state.aborted) parts.push('stopped');
     if (state.costUsd > 0) parts.push(`${formatUsd(state.costUsd)} of credit used`);
   }
 
   stageRefs.meta.textContent = parts.join(' · ');
   if (stageRefs.retryBtn) {
-    stageRefs.retryBtn.hidden = state.running || !(state.failed > 0 || state.chair.status === 'error' || state.aborted);
+    const canRetry = state.missing.length > 0 || state.failed > 0 || state.chair.status === 'error' || state.aborted;
+    stageRefs.retryBtn.hidden = state.running || !canRetry;
+    stageRefs.retryBtn.textContent = state.missing.length === 1 ? 'Retry missing voice' : state.missing.length > 1 ? 'Retry missing voices' : 'Try again';
   }
 }
 
@@ -446,18 +482,40 @@ function setAskingUi(running: boolean): void {
 }
 
 function startRound(question: string): void {
+  beginRound(question, {}, 0);
+}
+
+/**
+ * Run a round. `previous` holds answers already on the table (a retry of the
+ * missing seats keeps them), and `carriedCost` keeps the credit spent so far.
+ */
+function beginRound(question: string, previous: Partial<Record<VoiceId, VoiceAnswer>>, carriedCost: number): void {
   if (!apiKey) return;
   round?.controller?.abort();
 
   const controller = new AbortController();
+  const voices = initialVoices();
+  const answers: Partial<Record<VoiceId, VoiceAnswer>> = {};
+  for (const voice of CAST.voices) {
+    const prior = previous[voice.id];
+    if (prior) {
+      voices[voice.id] = { status: 'done', text: prior.text, error: '', model: prior.model ?? voice.model };
+      answers[voice.id] = { ...prior, voice };
+    }
+  }
+  const priorList = CAST.voices.map((voice) => answers[voice.id]).filter((answer): answer is VoiceAnswer => answer !== undefined);
+  const retrying = priorList.length > 0;
+
   const state: RoundState = {
     question,
-    voices: initialVoices(),
+    voices,
+    answers,
+    missing: [],
     chair: { status: 'waiting', text: '', error: '' },
     running: true,
     failed: 0,
     aborted: false,
-    costUsd: 0,
+    costUsd: carriedCost,
     controller,
   };
   round = state;
@@ -470,7 +528,11 @@ function startRound(question: string): void {
   const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
   stage.scrollIntoView({ behavior, block: 'start' });
   stageRefs?.title.focus({ preventScroll: true });
-  announce('Four voices are answering your question in parallel.');
+  announce(
+    retrying
+      ? `Trying the ${priorList.length === 3 ? 'missing voice' : 'missing voices'} again.`
+      : 'Four voices are answering your question in parallel.',
+  );
 
   const isCurrent = (): boolean => round === state;
 
@@ -478,11 +540,10 @@ function startRound(question: string): void {
     question,
     apiKey,
     {
-      onVoiceDone(id, text) {
+      onVoiceDone(id, text, model) {
         if (!isCurrent()) return;
-        state.voices[id].status = 'done';
-        state.voices[id].text = text;
-        state.voices[id].error = '';
+        state.voices[id] = { status: 'done', text, error: '', model };
+        state.answers[id] = { voice: voiceById(id), text, model };
         updateVoiceCard(id);
         updateMeta(state);
         const done = CAST.voices.filter((voice) => state.voices[voice.id].status === 'done').length;
@@ -492,12 +553,23 @@ function startRound(question: string): void {
         if (!isCurrent()) return;
         state.voices[id].status = 'error';
         state.voices[id].error = message;
+        state.voices[id].model = '';
         updateVoiceCard(id);
         updateMeta(state);
         announce(`${voiceById(id).firstName} could not answer.`);
       },
+      onRoundIncomplete(missing) {
+        if (!isCurrent()) return;
+        state.missing = missing;
+        state.chair = { status: 'incomplete', text: '', error: '' };
+        updateChair();
+        updateMeta(state);
+        const names = missing.map((id) => voiceById(id).name).join(', ');
+        announce(`The table is incomplete: ${names} did not answer. There is no ruling yet.`);
+      },
       onChairStart() {
         if (!isCurrent()) return;
+        state.missing = [];
         state.chair = { status: 'pending', text: '', error: '' };
         updateChair();
         updateMeta(state);
@@ -523,6 +595,8 @@ function startRound(question: string): void {
       },
     },
     controller.signal,
+    undefined,
+    { previous: priorList },
   )
     .then((summary) => {
       if (!isCurrent()) return;
@@ -552,6 +626,8 @@ function startRound(question: string): void {
         announce('Stopped.');
       } else if (state.chair.status === 'done') {
         announce(`The table has finished: ${doneCount} voices and the Chair.`);
+      } else if (summary.incomplete) {
+        // The hold message and the live status already explain which seats are missing.
       } else if (doneCount === 0) {
         announce('No voice could answer. Try again in a moment.');
       } else {
@@ -561,7 +637,7 @@ function startRound(question: string): void {
     .catch((error: unknown) => {
       if (!isCurrent()) return;
       state.running = false;
-      state.failed = CAST.voices.length;
+      state.failed = CAST.voices.filter((voice) => state.voices[voice.id].status !== 'done').length;
       state.controller = null;
       for (const voice of CAST.voices) {
         if (state.voices[voice.id].status === 'pending') {
@@ -570,14 +646,28 @@ function startRound(question: string): void {
           updateVoiceCard(voice.id);
         }
       }
+      const stillMissing = CAST.voices.filter((voice) => state.voices[voice.id].status !== 'done').map((voice) => voice.id);
+      state.missing = stillMissing;
       if (state.chair.status === 'waiting' || state.chair.status === 'pending') {
-        state.chair = { status: 'error', text: '', error: 'The Chair could not finish. Try again.' };
+        state.chair = stillMissing.length > 0
+          ? { status: 'incomplete', text: '', error: '' }
+          : { status: 'error', text: '', error: 'The Chair could not finish. Try again.' };
         updateChair();
       }
       setAskingUi(false);
       updateMeta(state);
       console.error('Round failed unexpectedly', error);
     });
+}
+
+/** Retry only the seats that failed; answers already on the table are kept. */
+function retryMissing(): void {
+  if (!round || round.running || !apiKey) return;
+  if (round.missing.length === 0) {
+    startRound(round.question);
+    return;
+  }
+  beginRound(round.question, round.answers, round.costUsd);
 }
 
 function focusAsk(): void {
@@ -655,8 +745,8 @@ stage.addEventListener('click', (event) => {
   const action = target.dataset['action'];
   if (action === 'again') {
     focusAsk();
-  } else if (action === 'retry') {
-    if (round && !round.running) startRound(round.question);
+  } else if (action === 'retry' || action === 'retry-missing') {
+    if (round && !round.running) retryMissing();
   } else if (action === 'copy') {
     void copyRuling();
   }

@@ -216,14 +216,60 @@ describe('chat', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('rejects an empty answer that stopped on the token limit', async () => {
-    const { fetchImpl } = mockFetch(() =>
-      jsonResponse({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }),
+  it('maps a provider content policy refusal (422) to a blocked error', async () => {
+    const { fetchImpl, calls } = mockFetch(() =>
+      jsonResponse({ success: false, status: 422, error: { code: 'content_policy_violation', message: 'Content policy violation' } }, 422),
     );
     const error = await chat({ apiKey: 'k', model: 'm', messages: MESSAGES, maxTokens: 100, fetchImpl }).catch((e) => e);
     expect(error).toBeInstanceOf(CouncilApiError);
-    expect(error.kind).toBe('bad_request');
+    expect(error.kind).toBe('blocked');
+    expect(error.status).toBe(422);
+    expect(friendlyErrorMessage(error)).toMatch(/content policy blocked/i);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('retries with a larger token cap when an answer is cut off at the length limit (finish_reason "length")', async () => {
+    const { fetchImpl, calls } = mockFetch(() => {
+      if (calls.length < 3) {
+        return jsonResponse({ choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 300, completion_tokens: 700 } });
+      }
+      return jsonResponse(OK_PAYLOAD);
+    });
+    const result = await chat({ apiKey: 'k', model: 'minimax/minimax-m3', messages: MESSAGES, maxTokens: 700, fetchImpl });
+    expect(result.text).toBe('A clear answer.');
+    expect(calls.map((call) => call.body.max_tokens)).toEqual([700, 1400, 2800]);
+  });
+
+  it('gives up with a clear truncation error after the last retry is also cut off', async () => {
+    const { fetchImpl, calls } = mockFetch(() =>
+      jsonResponse({ choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 300, completion_tokens: 700 } }),
+    );
+    const error = await chat({ apiKey: 'k', model: 'minimax/minimax-m3', messages: MESSAGES, maxTokens: 700, fetchImpl }).catch((e) => e);
+    expect(error).toBeInstanceOf(CouncilApiError);
+    expect(error.kind).toBe('truncated');
     expect(error.code).toBe('output_token_limit_exceeded');
+    expect(friendlyErrorMessage(error)).toMatch(/ran out of room/i);
+    expect(calls.map((call) => call.body.max_tokens)).toEqual([700, 1400, 2800]);
+  });
+
+  it('keeps a long partial answer when every retry is still cut off', async () => {
+    const partial = 'This is a substantial partial answer that already says most of what the person needs to hear. '.repeat(4);
+    const { fetchImpl, calls } = mockFetch(() =>
+      jsonResponse({ choices: [{ message: { content: partial }, finish_reason: 'length' }], usage: { prompt_tokens: 300, completion_tokens: 700 } }),
+    );
+    const result = await chat({ apiKey: 'k', model: 'm', messages: MESSAGES, maxTokens: 700, fetchImpl });
+    expect(result.text).toBe(partial.trim());
+    expect(result.finishReason).toBe('length');
+    expect(calls).toHaveLength(3);
+  });
+
+  it('retries HTTP 400 output_token_limit_exceeded up to three times with growing caps', async () => {
+    const { fetchImpl, calls } = mockFetch(() =>
+      jsonResponse({ success: false, status: 400, error: { code: 'output_token_limit_exceeded', message: 'Increase max_tokens.' } }, 400),
+    );
+    const error = await chat({ apiKey: 'k', model: 'm', messages: MESSAGES, maxTokens: 700, fetchImpl }).catch((e) => e);
+    expect(error.kind).toBe('truncated');
+    expect(calls.map((call) => call.body.max_tokens)).toEqual([700, 1400, 2800]);
   });
 
   it('rejects a response with no choices', async () => {
@@ -242,6 +288,8 @@ describe('error helpers', () => {
     expect(errorKindForStatus(429)).toBe('rate');
     expect(errorKindForStatus(422)).toBe('blocked');
     expect(errorKindForStatus(400, 'content_blocked')).toBe('blocked');
+    expect(errorKindForStatus(422, 'content_policy_violation')).toBe('blocked');
+    expect(errorKindForStatus(400, 'OUTPUT_TOKEN_LIMIT_EXCEEDED')).toBe('truncated');
     expect(errorKindForStatus(400, 'OTHER')).toBe('bad_request');
     expect(errorKindForStatus(503)).toBe('server');
     expect(errorKindForStatus(418)).toBe('unknown');
@@ -250,5 +298,6 @@ describe('error helpers', () => {
   it('always gives a readable message', () => {
     expect(friendlyErrorMessage(new Error('boom'))).toMatch(/Something went wrong/);
     expect(friendlyErrorMessage(new CouncilApiError('Rate limited', { kind: 'rate' }))).toMatch(/limiting requests/);
+    expect(friendlyErrorMessage(new CouncilApiError('Cut off', { kind: 'truncated' }))).toMatch(/ran out of room/);
   });
 });

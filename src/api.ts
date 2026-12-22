@@ -10,6 +10,7 @@ export type ApiErrorKind =
   | 'forbidden'
   | 'rate'
   | 'blocked'
+  | 'truncated'
   | 'server'
   | 'network'
   | 'empty'
@@ -78,7 +79,9 @@ export function errorKindForStatus(status: number, code?: string | null): ApiErr
   if (status === 403) return 'forbidden';
   if (status === 429) return 'rate';
   if (status === 422) return 'blocked';
-  if (status === 400 && upper === 'CONTENT_BLOCKED') return 'blocked';
+  if (status === 400 && (upper === 'CONTENT_BLOCKED' || upper === 'CONTENT_POLICY_VIOLATION')) return 'blocked';
+  if (status === 422 && (upper === 'CONTENT_BLOCKED' || upper === '' || upper === 'CONTENT_POLICY_VIOLATION')) return 'blocked';
+  if (status === 400 && upper === 'OUTPUT_TOKEN_LIMIT_EXCEEDED') return 'truncated';
   if (status === 400 || status === 413) return 'bad_request';
   if (status >= 500) return 'server';
   return 'unknown';
@@ -97,7 +100,9 @@ export function friendlyErrorMessage(error: unknown): string {
       case 'rate':
         return 'Pollinations is limiting requests right now. Wait a moment, then try again.';
       case 'blocked':
-        return 'The content policy blocked this request. Try rephrasing the question.';
+        return 'The provider content policy blocked this request. Try rephrasing the question.';
+      case 'truncated':
+        return 'The model ran out of room before it finished. Try again.';
       case 'bad_request':
       case 'empty':
         return error.message || 'The model could not finish an answer. Try again.';
@@ -194,7 +199,7 @@ function parseSuccess(payload: unknown): ChatResult {
     if (finishReason === 'length') {
       throw new CouncilApiError('The model ran out of room before it answered. Try again.', {
         code: 'output_token_limit_exceeded',
-        kind: 'bad_request',
+        kind: 'truncated',
       });
     }
     throw new CouncilApiError('The model returned an empty answer. Try again.', { kind: 'empty' });
@@ -213,10 +218,26 @@ async function readJsonSafely(response: Response): Promise<unknown> {
   }
 }
 
+/** Largest output cap used when a cut-off answer is retried. */
+export const MAX_OUTPUT_RETRY_CAP = 4096;
+/** How many times one model is tried when its answer is cut off. */
+export const MAX_OUTPUT_ATTEMPTS = 3;
+/** A partial answer at least this long is accepted if every retry is cut off. */
+export const MIN_PARTIAL_CHARS = 240;
+
+/** Grow the output cap after a cut-off answer, without going over the hard cap. */
+export function nextOutputCap(maxTokens: number): number {
+  return Math.min(Math.max(maxTokens * 2, maxTokens + 256), MAX_OUTPUT_RETRY_CAP);
+}
+
 /**
  * Call Pollinations Chat Completions for one model.
- * Retries once with a larger token cap when a reasoning model spends its whole
- * budget before writing an answer (HTTP 400 output_token_limit_exceeded).
+ *
+ * When an answer is cut off by the output token cap (HTTP 400
+ * output_token_limit_exceeded, or a 200 with finish_reason "length", which is
+ * what reasoning models do when they spend the whole budget thinking), the
+ * same model is retried with a larger cap before giving up. A long partial
+ * answer is kept if every retry is still cut off.
  */
 export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
   const { apiKey, signal, fetchImpl = fetch } = options;
@@ -225,8 +246,9 @@ export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
   }
 
   let maxTokens = options.maxTokens;
+  let bestPartial: ChatResult | null = null;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_OUTPUT_ATTEMPTS; attempt += 1) {
     const body = buildChatRequestBody({ ...options, maxTokens });
     let response: Response;
     try {
@@ -251,9 +273,9 @@ export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
     if (!response.ok) {
       const { message, code } = readErrorMessage(payload);
       const kind = errorKindForStatus(response.status, code);
-      const retryable = response.status === 400 && (code ?? '').toUpperCase() === 'OUTPUT_TOKEN_LIMIT_EXCEEDED' && attempt === 0;
-      if (retryable) {
-        maxTokens *= 2;
+      const limitHit = response.status === 400 && (code ?? '').toUpperCase() === 'OUTPUT_TOKEN_LIMIT_EXCEEDED';
+      if (limitHit && attempt < MAX_OUTPUT_ATTEMPTS - 1) {
+        maxTokens = nextOutputCap(maxTokens);
         continue;
       }
       throw new CouncilApiError(message || `Pollinations returned HTTP ${response.status}.`, {
@@ -263,8 +285,32 @@ export async function chat(options: ChatRequestOptions): Promise<ChatResult> {
       });
     }
 
-    return parseSuccess(payload);
+    let result: ChatResult;
+    try {
+      result = parseSuccess(payload);
+    } catch (error) {
+      if (error instanceof CouncilApiError && error.kind === 'truncated' && attempt < MAX_OUTPUT_ATTEMPTS - 1) {
+        maxTokens = nextOutputCap(maxTokens);
+        continue;
+      }
+      throw error;
+    }
+
+    if (result.finishReason === 'length') {
+      if (result.text.length >= (bestPartial?.text.length ?? 0)) bestPartial = result;
+      if (attempt < MAX_OUTPUT_ATTEMPTS - 1) {
+        maxTokens = nextOutputCap(maxTokens);
+        continue;
+      }
+      if (bestPartial && bestPartial.text.length >= MIN_PARTIAL_CHARS) return bestPartial;
+      throw new CouncilApiError('The model ran out of room before it finished. Try again.', {
+        code: 'output_token_limit_exceeded',
+        kind: 'truncated',
+      });
+    }
+
+    return result;
   }
 
-  throw new CouncilApiError('The model could not finish an answer. Try again.', { kind: 'empty' });
+  throw new CouncilApiError('The model could not finish an answer. Try again.', { kind: 'truncated' });
 }

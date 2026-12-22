@@ -36,7 +36,7 @@ export function buildVoiceMessages(voice: Voice, question: string): ChatMessage[
     { role: 'system', content: voice.systemPrompt },
     {
       role: 'user',
-      content: `The question from the person at the table:\n"""\n${question}\n"""\n\nAnswer as ${voice.firstName}, ${voice.role}.`,
+      content: `Question from the person at the table:\n<<<\n${question}\n>>>\n\nGive your answer as ${voice.firstName}, ${voice.role}.`,
     },
   ];
 }
@@ -44,18 +44,33 @@ export function buildVoiceMessages(voice: Voice, question: string): ChatMessage[
 export interface VoiceAnswer {
   voice: Voice;
   text: string;
+  /** Model that actually answered (may be a backup model). */
+  model?: string;
 }
 
-export function buildChairMessages(answers: VoiceAnswer[], question: string): ChatMessage[] {
+/**
+ * Build the Chair's messages.
+ *
+ * The prompt always states, in words, which advisers answered and which did
+ * not, so the Chair can never treat a missing seat as agreement.
+ */
+export function buildChairMessages(answers: VoiceAnswer[], question: string, missing: Voice[] = []): ChatMessage[] {
   const roster = answers
     .map((answer) => `### ${answer.voice.name} — ${answer.voice.role}\n${answer.text}`)
     .join('\n\n');
   const names = answers.map((answer) => answer.voice.firstName).join(', ');
+  const missingLine = missing.length
+    ? missing.map((voice) => `${voice.name} (${voice.role})`).join(', ')
+    : 'none';
+  const missingRule = missing.length
+    ? `\n\n${missing.length === 1 ? 'One adviser is' : `${missing.length} advisers are`} missing. Say so plainly, name who is missing, and never speak for them or count their absence as agreement.`
+    : '';
+
   return [
     { role: 'system', content: CHAIR.systemPrompt },
     {
       role: 'user',
-      content: `The question from the person at the table:\n"""\n${question}\n"""\n\nThe advisers who answered (${names}):\n\n${roster}\n\nWrite your synthesis now, in the required Markdown shape.`,
+      content: `Question from the person at the table:\n<<<\n${question}\n>>>\n\nAdvisers who answered (${names}):\n\n${roster}\n\nAdvisers who did NOT answer: ${missingLine}.${missingRule}\n\nWrite your synthesis now, in the required Markdown shape.`,
     },
   ];
 }

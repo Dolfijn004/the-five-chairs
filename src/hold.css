@@ -1,0 +1,29 @@
+/* Shown in place of the ruling when one or more voices did not answer. */
+.ruling-hold {
+  display: grid;
+  gap: 0.7rem;
+  justify-items: start;
+}
+
+.ruling-hold-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.2rem, 2.1vw, 1.44rem);
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff7e8;
+}
+
+.ruling-hold-text {
+  margin: 0;
+  max-width: 64ch;
+  color: #ece5d7;
+}
+
+.chair.is-incomplete {
+  border-top-color: #e07a4f;
+}
+
+.chair.is-incomplete .chair-kicker {
+  color: #f0a27d;
+}
