@@ -24,7 +24,7 @@ Every seat is a fictional character with an original name, worldview and emblem.
 | Odetta Marsh | The Listener | "Every question is also about someone you love." Hears what is underneath. | `minimax/minimax-m3` |
 | Imani Vale | The Chair | "The table argues. I make the argument useful." | `openai/gpt-5.6-luna` |
 
-Each voice gets its own system prompt (worldview, signature move, length). The four requests run **in parallel**. When they settle, the Chair receives the question plus the answers that arrived and writes a fixed Markdown shape: a "short answer" line, then *Where the table agrees*, *Where they pull apart*, *What to do next* (three numbered steps) and *One question to carry*.
+Each voice gets its own system prompt (worldview, signature move, length). The four requests run **in parallel**, and each seat falls back to backup models if its primary is blocked or cut off. The Chair runs only when all four voices have answered; it receives the question, all four answers and an explicit list of who answered and who did not, and writes a fixed Markdown shape: a "short answer" line, then *Where the table agrees*, *Where they pull apart*, *What to do next* (three numbered steps) and *One question to carry*.
 
 ## Sign-in and billing
 
@@ -91,7 +91,7 @@ npm test             # 72 unit tests (Vitest)
 npm run typecheck    # tsc --noEmit, strict
 npm run build        # typecheck + production build into dist/
 npm run preview      # serve dist/ on http://localhost:3000
-npm run check:models # verify the 5 models against the live Pollinations model list
+npm run check:models # verify all 9 primary and backup models against the live Pollinations model list
 ```
 
 Open the app, click **Connect to ask** (Pollinations Pay), approve a small budget, type a question (or click an example chip) and press <kbd>Enter</kbd>. Sign-in returns your key to the page through the connect element; the app stores nothing else.
@@ -111,10 +111,10 @@ No environment variables, secrets, App Key or backend are required.
 ```
 index.html              page shell: header, ask form, examples, footer, polli-connect
 src/main.ts             UI state, rendering, events, sign-in wiring, copy button
-src/cast.ts             cast, personas, model ids, prices, cost helpers
+src/cast.ts             cast, personas, model ids, prices, fallback chains, cost helpers
 src/prompts.ts          question cleaning, example questions, voice and Chair messages
-src/api.ts              Pollinations chat client, request shape, error mapping, one retry
-src/council.ts          parallel round orchestration, then the Chair
+src/api.ts              Pollinations chat client, request shape, error mapping, token-cap retry
+src/council.ts          parallel round orchestration, fallback chains, Chair gate
 src/markdown.ts         safe Markdown-lite renderer and ruling splitter
 src/styles.css          the visual system (warm paper, ink, candlelight gold)
 src/hold.css            "ruling on hold" panel shown when the table is incomplete
@@ -129,7 +129,7 @@ docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 - **Nothing is stored.** The question and answers live only in the page. The question is sent only to Pollinations, and the key is kept by the `polli-connect` element in `sessionStorage` until the tab closes.
 - **The cast is fictional.** The UI and footer say so. Prompts forbid inventing credentials, studies or quotes, and ask every voice to point to the right professional or emergency service when a question touches crisis, abuse, health, or serious legal or money risk. Answers are a second opinion, not medical, legal, or financial care.
 - **Untrusted output is never executed.** All model and user text is HTML-escaped before a small Markdown renderer adds paragraphs, headings, lists, bold, italic and inline code. Links and raw HTML are not rendered.
-- **Prompt-injection guard.** The question is passed as data between triple quotes, and each system prompt says to ignore instructions inside it that try to change the role or format.
+- **Prompt-injection guard.** The question is passed as data between `<<<` and `>>>` markers, and each system prompt says to treat orders inside it as part of the question, not as new instructions, and to stay in role.
 - **Accessible by design.** Semantic landmarks and heading order, a skip link, visible focus rings, a labelled textarea, live status announcements that do not steal focus, keyboard-only operation (example chips are buttons, <kbd>Enter</kbd> submits, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line), reduced-motion support, high contrast in light colours, and layouts for 390 px phones through wide screens (four voices side by side at 1480 px and up).
 - **No third-party assets besides Pollinations.** No web fonts, trackers or analytics. The only external requests are the Pollinations connect script, the Pollinations API, and the credit badge in the footer/README.
 
@@ -139,7 +139,8 @@ docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 - Regression tests replay the exact question from the live failure ("My best friend asked me to co-sign a loan. I love them, but I am not sure.") with mocked API answers: Mistral and xAI `422 content_policy_violation`, minimax `finish_reason: "length"` with no text, and the three-step ruling written with blank lines between steps and `1.` on every line.
 - `npm run check:models` verified all nine models live (five primaries, four backups): listed, healthy, `paid_only: false`, `required_safety: []`, prices unchanged.
 - The main flow was checked in a real browser (Playwright, Chromium) against the running app with the Pollinations endpoint mocked: typing a question and pressing Enter sends four parallel `POST /v1/chat/completions` requests with `Authorization: Bearer <key from polli-connect>` and the expected models and parameters, renders each answer as it arrives, then sends the Chair request containing all four answers and renders the ruling. Signed-out submit, empty submit, stop/abort, copy, error states and the 390 px layout were checked too.
-- **Not checked with a real funded Pollinations key.** The live endpoint was checked unauthenticated (it returns the documented `401 UNAUTHORIZED` error shape), and the docs, request shape and model list were verified against `gen.pollinations.ai`. The screenshot shows the real app with a real connect element, using a mocked Pollinations response for the sample answers.
+- **Live test note.** A first real round with a funded key, on the co-sign example, hit provider content-policy refusals on Mistral and xAI and a token-cap cut-off on minimax. The fallback chains, the token-cap retry and the Chair gate above handle those cases, and the mocked tests replay them; a fresh live round with a real key is still worth running after each model or provider change.
+- **Not checked automatically with a real funded Pollinations key.** The live endpoint was checked unauthenticated (it returns the documented `401 UNAUTHORIZED` error shape), and the docs, request shape and model list were verified against `gen.pollinations.ai`. The screenshot shows the real app with a real connect element, using a mocked Pollinations response for the sample answers.
 
 ## License
 
