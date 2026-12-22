@@ -1,0 +1,21 @@
+{
+  "name": "the-five-chairs",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "The Five Chairs - four distinct AI voices answer a real-life question in parallel, then a Chair turns their disagreement into one practical synthesis. Runs in the browser on Pollinations.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:models": "node scripts/check-models.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
