@@ -72,6 +72,7 @@ A live round on an ordinary question (the co-sign example) showed two provider-s
 - **Fallback chain per seat.** Every seat has two backup models, all quest-credit eligible (official models, `paid_only: false`, `required_safety: []`). The primary is tried first; a blocked, cut-off, empty, rate-limited or failing model moves on to the next backup. Auth and balance errors stop at once, because a backup model cannot fix them. The model chip on each card shows the model that really answered.
 - **Token-cap retry.** An answer cut off by the output cap (HTTP `400 output_token_limit_exceeded`, or `200` with `finish_reason: "length"`) is retried on the same model with a larger cap, up to three attempts (most seats start at 700 tokens: 700 → 1400 → 2800; Odetta's `minimax-m3` starts at 1400 because a live round showed it spends 700 on reasoning: 1400 → 2800 → 4096). A cut-off answer is never shown as final: if every retry is still cut off, the seat moves on to its backup model.
 - **The Chair never rules on a partial table.** The Chair runs only when all four voices have answered. If a seat is still missing after its backups, the round is marked incomplete: the page shows "No ruling yet: the table is incomplete", names the missing seats, and offers **Try the missing seats again**, which retries only those seats and keeps the answers already on the table. The Chair prompt also lists, in words, which advisers answered and which did not.
+- **Retry keeps saved answers.** If all four voices answered but the Chair failed, the four answers stay on the table. The page says so in the Chair panel and offers **Try the Chair again**, which asks only the Chair with the saved answers; the four voices are not called again and cost nothing more. The same is true after a reload: the finished round is kept in this tab's session storage until the tab closes. When voices are missing, retry still asks only the missing seats.
 
 | Backup model | Prompt $/1M | Completion $/1M | Backs up |
 | --- | ---: | ---: | --- |
@@ -87,7 +88,7 @@ Needs Node 22.12 or newer (Vite 8 and Vitest 5 require it; tested on Node 24). N
 ```bash
 npm install          # install the dev dependencies
 npm run dev          # local dev server on http://localhost:3000
-npm test             # 73 unit tests (Vitest)
+npm test             # 86 unit tests (Vitest)
 npm run typecheck    # tsc --noEmit, strict
 npm run build        # typecheck + production build into dist/
 npm run preview      # serve dist/ on http://localhost:3000
@@ -116,17 +117,18 @@ src/prompts.ts          question cleaning, example questions, voice and Chair me
 src/api.ts              Pollinations chat client, request shape, error mapping, token-cap retry
 src/council.ts          parallel round orchestration, fallback chains, Chair gate
 src/markdown.ts         safe Markdown-lite renderer and ruling splitter
+src/retry.ts            retry plan (Chair only vs missing seats) and session snapshot
 src/styles.css          the visual system (warm paper, ink, candlelight gold)
 src/hold.css            "ruling on hold" panel shown when the table is incomplete
 scripts/check-models.mjs live model/price/quest-credit check
-tests/                  73 Vitest tests for the modules above
+tests/                  86 Vitest tests for the modules above
 docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 .github/workflows/      deploy.yml: typecheck, test, build, publish dist/ to Pages
 ```
 
 ## Privacy, safety and accessibility
 
-- **Nothing is stored.** The question and answers live only in the page. The question is sent only to Pollinations, and the key is kept by the `polli-connect` element in `sessionStorage` until the tab closes.
+- **Only the browser keeps it.** The question and answers are sent only to Pollinations. A finished round is saved in this tab's session storage so a reload keeps the answers; it disappears when the tab closes. The key is kept by the `polli-connect` element in `sessionStorage` until the tab closes.
 - **The cast is fictional.** The UI and footer say so. Prompts forbid inventing credentials, studies or quotes, and ask every voice to point to the right professional or emergency service when a question touches crisis, abuse, health, or serious legal or money risk. Answers are a second opinion, not medical, legal, or financial care.
 - **Untrusted output is never executed.** All model and user text is HTML-escaped before a small Markdown renderer adds paragraphs, headings, lists, bold, italic and inline code. Links and raw HTML are not rendered.
 - **Prompt-injection guard.** The question is passed as data between `<<<` and `>>>` markers, and each system prompt says to treat orders inside it as part of the question, not as new instructions, and to stay in role.
@@ -135,7 +137,7 @@ docs/screenshot.jpg     16:9 screenshot of a full round (1280x720)
 
 ## Testing notes
 
-- `npm test` covers the cast and quest-credit price table (primary and backup models), prompts and injection guard, request shape and error mapping, the token-cap retry (700 → 1400 → 2800, partial answers, truncation error), parallel orchestration with the Chair ordering, fallback chains per seat, the Chair gate (no ruling over a missing seat), retrying only missing seats, the explicit answered / did-not-answer roster in the Chair prompt, safe Markdown rendering (including XSS payloads), loose numbered lists that must render as one `<ol>` (1, 2, 3), and ruling splitting.
+- `npm test` covers the cast and quest-credit price table (primary and backup models), prompts and injection guard, request shape and error mapping, the token-cap retry (700 → 1400 → 2800, partial answers, truncation error), parallel orchestration with the Chair ordering, fallback chains per seat, the Chair gate (no ruling over a missing seat), retrying only missing seats, the Chair-only retry that keeps all four saved answers and makes no new voice calls, full retry when no answers were saved, the session snapshot that survives a reload, the explicit answered / did-not-answer roster in the Chair prompt, safe Markdown rendering (including XSS payloads), loose numbered lists that must render as one `<ol>` (1, 2, 3), and ruling splitting.
 - Regression tests replay the exact question from the live failure ("My best friend asked me to co-sign a loan. I love them, but I am not sure.") with mocked API answers: Mistral and xAI `422 content_policy_violation`, minimax `finish_reason: "length"` with no text, and the three-step ruling written with blank lines between steps and `1.` on every line.
 - `npm run check:models` verified all nine models live (five primaries, four backups): listed, healthy, `paid_only: false`, `required_safety: []`, prices unchanged.
 - The main flow was checked in a real browser (Playwright, Chromium) against the running app with the Pollinations endpoint mocked: typing a question and pressing Enter sends four parallel `POST /v1/chat/completions` requests with `Authorization: Bearer <key from polli-connect>` and the expected models and parameters, renders each answer as it arrives, then sends the Chair request containing all four answers and renders the ruling. Signed-out submit, empty submit, stop/abort, copy, error states and the 390 px layout were checked too.

@@ -13,6 +13,7 @@ import {
 import { EXAMPLE_QUESTIONS, MAX_QUESTION_LENGTH, cleanQuestion, type VoiceAnswer } from './prompts';
 import { runCouncil } from './council';
 import { escapeHtml, markdownToPlain, renderMarkdownLite, splitRuling } from './markdown';
+import { clearSavedRound, loadRound, planRetry, saveRound, type SavedRound } from './retry';
 
 /* ------------------------------------------------------------------ */
 /* DOM helpers                                                         */
@@ -107,6 +108,74 @@ interface StageRefs {
 }
 
 let stageRefs: StageRefs | null = null;
+
+// Tab-scoped storage: a finished round survives a reload, and cleared when a new question starts.
+const sessionStore = (() => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+})();
+
+function snapshotRound(state: RoundState): SavedRound {
+  const voices: SavedRound['voices'] = {};
+  for (const voice of CAST.voices) {
+    const entry = state.voices[voice.id];
+    if (entry.status === 'done') voices[voice.id] = { text: entry.text, model: entry.model, error: '' };
+    else if (entry.status === 'error') voices[voice.id] = { text: '', model: '', error: entry.error };
+  }
+  const chairStatus = state.chair.status === 'done' || state.chair.status === 'incomplete' ? state.chair.status : 'error';
+  return {
+    question: state.question,
+    voices,
+    chair: {
+      status: chairStatus,
+      text: state.chair.text,
+      error: state.chair.error || (chairStatus === 'error' ? 'The Chair could not finish. Try again.' : ''),
+    },
+    missing: state.missing,
+    failed: state.failed,
+    aborted: state.aborted,
+    costUsd: state.costUsd,
+  };
+}
+
+function restoreRound(saved: SavedRound): RoundState {
+  const voices = initialVoices();
+  const answers: Partial<Record<VoiceId, VoiceAnswer>> = {};
+  for (const voice of CAST.voices) {
+    const entry = saved.voices[voice.id];
+    if (entry && entry.text.trim()) {
+      const model = entry.model || voice.model;
+      voices[voice.id] = { status: 'done', text: entry.text, error: '', model };
+      answers[voice.id] = { voice, text: entry.text, model };
+    } else {
+      voices[voice.id] = {
+        status: 'error',
+        text: '',
+        error: entry?.error || 'No answer was saved for this seat. Try again.',
+        model: '',
+      };
+    }
+  }
+  return {
+    question: saved.question,
+    voices,
+    answers,
+    missing: saved.missing,
+    chair: { status: saved.chair.status, text: saved.chair.text, error: saved.chair.error },
+    running: false,
+    failed: saved.failed,
+    aborted: saved.aborted,
+    costUsd: saved.costUsd,
+    controller: null,
+  };
+}
+
+function persistRound(state: RoundState): void {
+  saveRound(sessionStore, snapshotRound(state));
+}
 
 function voiceById(id: VoiceId): Voice {
   const voice = CAST.voices.find((candidate) => candidate.id === id);
@@ -409,7 +478,11 @@ function updateChair(): void {
   } else if (chair.status === 'incomplete') {
     stageRefs.chairBody.innerHTML = renderHold(round.missing);
   } else {
-    stageRefs.chairBody.innerHTML = `<p class="voice-error voice-error-dark">${escapeHtml(chair.error)}</p>`;
+    const keepNote =
+      doneCount === CAST.voices.length
+        ? `<p class="chair-keep-note" data-role="chair-keep-note">All four answers are saved. <strong>Try the Chair again</strong> asks only ${escapeHtml(CAST.chair.name)} again; the four voices will not be called again.</p>`
+        : '';
+    stageRefs.chairBody.innerHTML = `<p class="voice-error voice-error-dark">${escapeHtml(chair.error)}</p>${keepNote}`;
   }
 
   updateChairFoot();
@@ -431,15 +504,14 @@ function renderRuling(markdown: string): string {
 
 function updateChairFoot(): void {
   if (!stageRefs || !round) return;
-  const calls = CAST.voices.filter((voice) => round?.voices[voice.id].status === 'done').length + (round.chair.status === 'done' ? 1 : 0);
   if (round.chair.status !== 'done') {
     stageRefs.chairCost.textContent = '';
     return;
   }
   if (round.costUsd > 0) {
-    stageRefs.chairCost.textContent = `${calls} model calls · about ${formatUsd(round.costUsd)} of Pollinations credit`;
+    stageRefs.chairCost.textContent = `About ${formatUsd(round.costUsd)} of Pollinations credit`;
   } else {
-    stageRefs.chairCost.textContent = `${calls} model calls · paid from your Pollinations balance`;
+    stageRefs.chairCost.textContent = 'Paid from your Pollinations balance';
   }
 }
 
@@ -463,9 +535,16 @@ function updateMeta(state: RoundState): void {
 
   stageRefs.meta.textContent = parts.join(' · ');
   if (stageRefs.retryBtn) {
+    const plan = planRetry(state.answers);
     const canRetry = state.missing.length > 0 || state.failed > 0 || state.chair.status === 'error' || state.aborted;
     stageRefs.retryBtn.hidden = state.running || !canRetry;
-    stageRefs.retryBtn.textContent = state.missing.length === 1 ? 'Retry missing voice' : state.missing.length > 1 ? 'Retry missing voices' : 'Try again';
+    stageRefs.retryBtn.textContent = plan.chairOnly
+      ? 'Try the Chair again'
+      : plan.missing.length === 1
+        ? 'Retry missing voice'
+        : plan.missing.length > 1
+          ? 'Retry missing voices'
+          : 'Try again';
   }
 }
 
@@ -482,6 +561,7 @@ function setAskingUi(running: boolean): void {
 }
 
 function startRound(question: string): void {
+  clearSavedRound(sessionStore);
   beginRound(question, {}, 0);
 }
 
@@ -528,10 +608,13 @@ function beginRound(question: string, previous: Partial<Record<VoiceId, VoiceAns
   const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
   stage.scrollIntoView({ behavior, block: 'start' });
   stageRefs?.title.focus({ preventScroll: true });
+  const pendingCount = CAST.voices.length - priorList.length;
   announce(
-    retrying
-      ? `Trying the ${priorList.length === 3 ? 'missing voice' : 'missing voices'} again.`
-      : 'Four voices are answering your question in parallel.',
+    !retrying
+      ? 'Four voices are answering your question in parallel.'
+      : pendingCount === 0
+        ? 'All four answers are saved. Asking only the Chair again.'
+        : `Trying the ${pendingCount === 1 ? 'missing voice' : 'missing voices'} again.`,
   );
 
   const isCurrent = (): boolean => round === state;
@@ -630,9 +713,12 @@ function beginRound(question: string, previous: Partial<Record<VoiceId, VoiceAns
         // The hold message and the live status already explain which seats are missing.
       } else if (doneCount === 0) {
         announce('No voice could answer. Try again in a moment.');
+      } else if (doneCount === CAST.voices.length) {
+        announce('The Chair could not finish. Your four answers are saved; try the Chair again.');
       } else {
         announce('The round ended before the Chair finished.');
       }
+      persistRound(state);
     })
     .catch((error: unknown) => {
       if (!isCurrent()) return;
@@ -656,18 +742,33 @@ function beginRound(question: string, previous: Partial<Record<VoiceId, VoiceAns
       }
       setAskingUi(false);
       updateMeta(state);
+      persistRound(state);
       console.error('Round failed unexpectedly', error);
     });
 }
 
 /** Retry only the seats that failed; answers already on the table are kept. */
+function promptConnect(message = 'Connect your Pollinations account to ask the table.'): void {
+  callout.hidden = false;
+  callout.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+  callout.classList.remove('is-nudged');
+  // Restart the nudge animation.
+  void callout.offsetWidth;
+  callout.classList.add('is-nudged');
+  calloutConnect.focus();
+  announce(message);
+}
+
 function retryMissing(): void {
-  if (!round || round.running || !apiKey) return;
-  if (round.missing.length === 0) {
-    startRound(round.question);
+  if (!round || round.running) return;
+  if (!apiKey) {
+    promptConnect('Connect your Pollinations account to try again.');
     return;
   }
-  beginRound(round.question, round.answers, round.costUsd);
+  // Keep every saved answer. With all four answers saved this asks only the Chair;
+  // with a missing voice it asks only that seat, then the Chair.
+  const plan = planRetry(round.answers);
+  beginRound(round.question, plan.previous, round.costUsd);
 }
 
 function focusAsk(): void {
@@ -710,14 +811,7 @@ form.addEventListener('submit', (event) => {
   }
   clearFormError();
   if (!apiKey) {
-    callout.hidden = false;
-    callout.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
-    callout.classList.remove('is-nudged');
-    // Restart the nudge animation.
-    void callout.offsetWidth;
-    callout.classList.add('is-nudged');
-    calloutConnect.focus();
-    announce('Connect your Pollinations account to ask the table.');
+    promptConnect();
     return;
   }
   startRound(question);
@@ -763,6 +857,14 @@ function init(): void {
   updateCostHints();
   syncKey(null);
   initConnect();
+  const saved = loadRound(sessionStore);
+  if (saved) {
+    round = restoreRound(saved);
+    castIntro.hidden = true;
+    stage.hidden = false;
+    renderStage(round);
+    setAskingUi(false);
+  }
 }
 
 init();

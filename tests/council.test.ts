@@ -4,6 +4,7 @@ import { CHAT_COMPLETIONS_URL, CouncilApiError, chat } from '../src/api';
 import { askWithFallback, runCouncil, type ChatFn, type RoundHandlers } from '../src/council';
 import { markdownToPlain, renderMarkdownLite, splitRuling } from '../src/markdown';
 import type { ChatRequestOptions, ChatResult } from '../src/api';
+import type { VoiceAnswer } from '../src/prompts';
 
 /** The exact question from the live failure report (screenshot). */
 const COSIGN_QUESTION = 'My best friend asked me to co-sign a loan. I love them, but I am not sure.';
@@ -343,6 +344,90 @@ describe('runCouncil', () => {
     expect(chairUser).toContain('Wren answer kept.');
     expect(chairUser).toContain('Odetta answer kept.');
     expect(chairUser).toContain(`Answer from ${yusuf.model} (voice)`);
+  });
+
+  it('retries only the Chair with all four saved answers and makes no new voice calls', async () => {
+    const recorded: Recorded = { events: [], requests: [] };
+    const previous: VoiceAnswer[] = VOICES.map((v) => ({ voice: v, text: `Kept answer from ${v.name}.`, model: v.model }));
+    const chatFn = makeChat(recorded);
+
+    const summary = await runCouncil(COSIGN_QUESTION, 'sk_test', makeHandlers(recorded), new AbortController().signal, chatFn, { previous });
+
+    expect(summary).toEqual({ answered: 4, failed: 0, chairDone: true, incomplete: false, aborted: false });
+    // Exactly one request: the Chair. None of the four voices is called again.
+    expect(recorded.requests).toHaveLength(1);
+    expect(recorded.requests[0]!.model).toBe(CHAIR.model);
+    expect(recorded.requests.some((request) => request.messages[0]?.content !== CHAIR.systemPrompt)).toBe(false);
+    const chairUser = recorded.requests[0]!.messages[1]?.content ?? '';
+    expect(chairUser).toContain('Advisers who answered (Nadia, Yusuf, Wren, Odetta)');
+    for (const v of VOICES) expect(chairUser).toContain(`Kept answer from ${v.name}.`);
+    expect(recorded.events).not.toContain('chair-error');
+    expect(recorded.events.filter((event) => event.startsWith('usage:'))).toHaveLength(1);
+  });
+
+  it('keeps the four answers after a Chair failure so the retry asks only the Chair', async () => {
+    const recorded: Recorded = { events: [], requests: [] };
+    const saved: VoiceAnswer[] = [];
+    const baseHandlers = makeHandlers(recorded);
+    const collect: RoundHandlers = {
+      ...baseHandlers,
+      onVoiceDone(id, text, model) {
+        baseHandlers.onVoiceDone(id, text, model);
+        saved.push({ voice: voice(id), text, model });
+      },
+    };
+    const chairDown: Record<string, Behavior> = {};
+    for (const model of CHAIR_MODELS) {
+      chairDown[model] = () => {
+        throw new CouncilApiError('Upstream failed', { status: 503, kind: 'server' });
+      };
+    }
+    const firstChat = makeChat(recorded, chairDown);
+
+    const first = await runCouncil(COSIGN_QUESTION, 'sk_test', collect, new AbortController().signal, firstChat);
+
+    expect(first).toEqual({ answered: 4, failed: 0, chairDone: false, incomplete: false, aborted: false });
+    expect(saved).toHaveLength(4);
+
+    // The retry reuses the four saved answers: only the Chair is called, and it succeeds.
+    const retryRecorded: Recorded = { events: [], requests: [] };
+    const retryChat = makeChat(retryRecorded);
+    const second = await runCouncil(COSIGN_QUESTION, 'sk_test', makeHandlers(retryRecorded), new AbortController().signal, retryChat, { previous: saved });
+
+    expect(second).toEqual({ answered: 4, failed: 0, chairDone: true, incomplete: false, aborted: false });
+    expect(retryRecorded.requests).toHaveLength(1);
+    expect(retryRecorded.requests[0]!.model).toBe(CHAIR.model);
+    const chairUser = retryRecorded.requests[0]!.messages[1]?.content ?? '';
+    for (const answer of saved) expect(chairUser).toContain(answer.text);
+  });
+
+  it('asks all four voices again when no previous answers were saved', async () => {
+    const recorded: Recorded = { events: [], requests: [] };
+    const chatFn = makeChat(recorded);
+
+    const summary = await runCouncil(COSIGN_QUESTION, 'sk_test', makeHandlers(recorded), new AbortController().signal, chatFn, { previous: [] });
+
+    expect(summary.chairDone).toBe(true);
+    const voiceRequests = recorded.requests.filter((request) => request.messages[0]?.content !== CHAIR.systemPrompt);
+    expect(voiceRequests.map((request) => request.model)).toEqual(VOICES.map((v) => v.model));
+  });
+
+  it('keeps saved answers and asks only the two missing voices when two seats failed', async () => {
+    const recorded: Recorded = { events: [], requests: [] };
+    const previous: VoiceAnswer[] = [
+      { voice: voice('nadia'), text: 'Nadia kept.', model: NADIA_MODELS[0] },
+      { voice: voice('wren'), text: 'Wren kept.', model: WREN_MODELS[0] },
+    ];
+    const chatFn = makeChat(recorded);
+
+    const summary = await runCouncil(COSIGN_QUESTION, 'sk_test', makeHandlers(recorded), new AbortController().signal, chatFn, { previous });
+
+    expect(summary).toEqual({ answered: 4, failed: 0, chairDone: true, incomplete: false, aborted: false });
+    const voiceRequests = recorded.requests.filter((request) => request.messages[0]?.content !== CHAIR.systemPrompt);
+    expect(voiceRequests.map((request) => request.model)).toEqual([voice('yusuf').model, voice('odetta').model]);
+    const chairUser = recorded.requests[recorded.requests.length - 1]!.messages[1]?.content ?? '';
+    expect(chairUser).toContain('Nadia kept.');
+    expect(chairUser).toContain('Wren kept.');
   });
 
   it('reports a Chair failure without crashing the round, after trying the Chair backups', async () => {
